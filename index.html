@@ -231,7 +231,11 @@ const iComment = () => S.data.me.role === 'comment';
 const jurorEmails = () => new Set(jurors().map(j => j.email));
 const scoresFor = id => { const je = jurorEmails(); return S.data.scores.filter(s => s.id === id && je.has(s.email)); };
 const myScore = id => S.data.scores.find(s => s.id === id && s.email === S.data.me.email);
+const appOf = id => S.data.apps.find(a => a.id === id);
+const HIDDEN = '<span class="muted" title="Sichtbar, sobald alle Jurymitglieder bewertet haben">verdeckt</span>';
 function stats(id) {
+  const a = appOf(id);
+  if (a && !a.revealed) return { hidden: true, n: a.votes || 0, avg: null, perCrit: {}, min: null, max: null };
   const sc = scoresFor(id);
   const totals = sc.map(s => totalOf(s.values)).filter(v => v != null);
   const perCrit = {};
@@ -279,7 +283,7 @@ function renderList() {
         <td>${a.reduced ? '<span class="pill">ermäßigt</span>' : ''}</td>` : ''}
       <td>${iComment() ? (mine != null ? '<span class="pill ok">kommentiert</span>' : '<span class="pill open">offen</span>')
         : mine != null ? `<span class="pill ok">${fmt(mine, 0)}</span>` : '<span class="pill open">offen</span>'}</td>
-      <td class="num">${fmt(st.avg)}</td>
+      <td class="num">${st.hidden ? HIDDEN : fmt(st.avg)}</td>
       <td class="num muted">${st.n}/${jn}</td>
     </tr>`;
   }).join('');
@@ -410,7 +414,7 @@ function renderScoreForm(a, draft) {
     <h3 style="margin-top:0">${c ? 'Mein Kommentar' : 'Meine Bewertung'}</h3>
     ${c ? '<p class="muted" style="font-size:13px;margin-top:0">Du kannst kommentieren, aber keine Punkte vergeben.</p>' : crits}
     ${c ? '' : '<label class="muted" style="font-size:13px">Kommentar</label>'}
-    <textarea id="cmt" placeholder="Notizen zur Bewerbung (für alle sichtbar)">${esc(draft.comment)}</textarea>
+    <textarea id="cmt" placeholder="Notizen zur Bewerbung (für die anderen erst sichtbar, wenn alle bewertet haben)">${esc(draft.comment)}</textarea>
     ${c ? '' : `<div class="total"><span>Summe</span><span><b>${fmt(t, t != null && t % 1 ? 1 : 0)}</b> <span class="muted">/ ${fmt(maxTotal(), 0)}</span></span></div>`}
     <button class="btn primary" id="saveBtn" style="width:100%">Speichern</button>
     <div class="saved" id="savedMsg">${mine?.updated ? 'Zuletzt gespeichert: ' + new Date(mine.updated).toLocaleString('de-DE') : 'Noch nicht gespeichert'}</div>`;
@@ -436,7 +440,9 @@ function renderScoreForm(a, draft) {
       if (i >= 0) S.data.scores[i] = saved; else S.data.scores.push(saved);
       delete S.drafts[a.id]; S.dirty = false;
       S.drafts[a.id] = { values: { ...saved.values }, comment: saved.comment };
-      toast('Gespeichert');
+      const wasHidden = !appOf(a.id)?.revealed;
+      try { await load(); } catch (e) {}
+      toast(wasHidden && appOf(a.id)?.revealed ? 'Gespeichert – alle haben bewertet, Ergebnisse sind jetzt sichtbar' : 'Gespeichert');
       renderScoreForm(a, S.drafts[a.id]); renderOthers(a);
     } catch (e) {
       toast(e.message, true); btn.disabled = false; btn.textContent = 'Speichern';
@@ -465,6 +471,13 @@ function renderOthers(a) {
     return s?.comment ? `<tr><td style="width:200px"><b>${esc(j.name)}</b>${j.email === S.data.me.email ? ' <span class="muted">(du)</span>' : ''}</td>
       <td class="comment" style="max-width:none">${esc(s.comment)}</td></tr>` : '';
   }).join('');
+  const cmtBlock = cmts ? `<h3>Weitere Kommentare</h3><div class="tablewrap"><table><tbody>${cmts}</tbody></table></div>` : '';
+  if (st.hidden) {
+    $('#others').innerHTML = `<h3>Alle Bewertungen · ${st.n}/${jurors().length} abgegeben</h3>
+      <p class="muted" style="margin:0 14px 14px">Die Punkte und Kommentare der anderen Jurymitglieder werden sichtbar,
+      sobald alle ${jurors().length} diese Bewerbung vollständig bewertet haben.</p>${cmtBlock}`;
+    return;
+  }
   $('#others').innerHTML = `<h3>Alle Bewertungen · Ø ${fmt(st.avg)} (${st.n}/${jurors().length})</h3>
     <div class="tablewrap"><table>
       <thead><tr><th>Jury</th>${crit().map(c => `<th class="num">${esc(c.label)}</th>`).join('')}<th class="num">Summe</th><th>Kommentar</th></tr></thead>
@@ -472,7 +485,7 @@ function renderOthers(a) {
         <tr><td class="muted">Ø</td>${crit().map(c => `<td class="num muted">${fmt(st.perCrit[c.key])}</td>`).join('')}
         <td class="num"><b>${fmt(st.avg)}</b></td><td></td></tr>
       </tbody></table></div>
-    ${cmts ? `<h3>Weitere Kommentare</h3><div class="tablewrap"><table><tbody>${cmts}</tbody></table></div>` : ''}`;
+    ${cmtBlock}`;
 }
 
 /* ───── Links ───── */
@@ -650,7 +663,7 @@ function renderRanking() {
     `<th class="sort ${cls}" data-k="${esc(key)}">${esc(label)}${rankSort.key === key ? (rankSort.dir < 0 ? ' ↓' : ' ↑') : ''}</th>`;
   $('#app').innerHTML = `
     <div class="bar"><h1>Ranking</h1><span style="flex:1"></span>
-      <span class="muted">Gewichtete Summe, max. ${fmt(maxTotal(), 0)} · Durchschnitt über vollständige Bewertungen</span>
+      <span class="muted">Gewichtete Summe, max. ${fmt(maxTotal(), 0)} · Ergebnisse erscheinen, sobald alle ${jn} Jurymitglieder eine Bewerbung bewertet haben</span>
       <button class="btn" id="csvBtn">CSV exportieren</button></div>
     <div class="panel tablewrap"><table>
       <thead><tr><th class="num">#</th>${th('name', 'Bewerbung', '')}
@@ -659,9 +672,9 @@ function renderRanking() {
       <tbody>${rows.map(r => `<tr class="click" data-id="${esc(r.a.id)}">
         <td class="num muted">${rank(r)}</td>
         <td><b>${esc(r.a.name)}</b> <span class="muted">${esc(r.a.id)}</span></td>
-        ${crit().map(c => `<td class="num">${fmt(r.st.perCrit[c.key])}</td>`).join('')}
-        <td class="num"><b>${fmt(r.st.avg)}</b></td>
-        <td class="num muted">${r.st.n ? fmt(r.st.min, 0) + '–' + fmt(r.st.max, 0) : '–'}</td>
+        ${crit().map(c => `<td class="num">${r.st.hidden ? HIDDEN : fmt(r.st.perCrit[c.key])}</td>`).join('')}
+        <td class="num"><b>${r.st.hidden ? HIDDEN : fmt(r.st.avg)}</b></td>
+        <td class="num muted">${r.st.hidden ? '' : r.st.n ? fmt(r.st.min, 0) + '–' + fmt(r.st.max, 0) : '–'}</td>
         <td class="num muted">${r.st.n}/${jn}</td></tr>`).join('')}</tbody>
     </table></div>`;
   document.querySelectorAll('th.sort').forEach(h => h.onclick = () => {
