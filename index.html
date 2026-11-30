@@ -352,7 +352,8 @@ async function renderDetail(id) {
   renderOthers(a);
 
   try {
-    const files = S.files[id] || (S.files[id] = await api('files', { id }));
+    const fresh = !!S.fresh; S.fresh = false;
+    const files = S.files[id] || (S.files[id] = await api('files', { id, fresh }));
     if (location.hash !== '#/b/' + encodeURIComponent(id)) return;
     const el = $('#files');
     const items = [
@@ -706,7 +707,7 @@ function exportCsv(rows) {
 /* ───── Kopfzeile ───── */
 $('#logoutBtn').onclick = () => logout();
 $('#reloadBtn').onclick = async () => {
-  try { await load(); S.files = {}; route(); toast('Aktualisiert'); } catch (e) { toast(e.message, true); }
+  try { await load(); S.files = {}; S.fresh = true; route(); toast('Aktualisiert'); } catch (e) { toast(e.message, true); }
 };
 $('#syncBtn').onclick = async () => {
   const b = $('#syncBtn'); b.disabled = true; b.textContent = 'Synchronisiere …';
